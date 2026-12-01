@@ -350,12 +350,7 @@ func handleClientMethodError(ctx context.Context, err error) dbsqlerr.DBRequestE
 		return nil
 	}
 
-	// If the passed error indicates an invalid session we inject a bad connection error
-	// into the error stack. This allows the for retrying with a new connection.
-	s := err.Error()
-	if strings.Contains(s, "Invalid SessionHandle") {
-		err = dbsqlerrint.NewBadConnectionError(err)
-	}
+	err = markInvalidSession(err)
 
 	// the passed error will be wrapped in a DBRequestError
 	method := getClientMethod(ctx)
@@ -391,6 +386,17 @@ type ThriftResponse interface {
 	GetStatus() *cli_service.TStatus
 }
 
+// markInvalidSession marks err as a bad connection when it says the server no longer knows the
+// session, for example after a cluster restart. database/sql then closes the connection instead of
+// returning it to the pool, so the next request opens a new session. The server reports this either
+// as a failed request or as an ERROR status in the response.
+func markInvalidSession(err error) error {
+	if err != nil && strings.Contains(err.Error(), "Invalid SessionHandle") {
+		return dbsqlerrint.NewBadConnectionError(err)
+	}
+	return err
+}
+
 // CheckStatus checks the status code after a thrift operation.
 // Returns nil if the operation is successful or still executing, otherwise returns an error.
 func CheckStatus(resp interface{}) error {
@@ -398,7 +404,7 @@ func CheckStatus(resp interface{}) error {
 	if ok {
 		status := rpcresp.GetStatus()
 		if status.StatusCode == cli_service.TStatusCode_ERROR_STATUS {
-			return errors.New(status.GetErrorMessage())
+			return markInvalidSession(errors.New(status.GetErrorMessage()))
 		}
 		if status.StatusCode == cli_service.TStatusCode_INVALID_HANDLE_STATUS {
 			return errors.New("thrift: invalid handle")

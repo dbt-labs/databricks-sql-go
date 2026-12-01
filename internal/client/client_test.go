@@ -11,7 +11,9 @@ import (
 	"time"
 
 	dbsqlerr "github.com/databricks/databricks-sql-go/errors"
+	"github.com/databricks/databricks-sql-go/internal/cli_service"
 	"github.com/databricks/databricks-sql-go/internal/config"
+	dbsqlerrint "github.com/databricks/databricks-sql-go/internal/errors"
 	"github.com/pkg/errors"
 	"github.com/stretchr/testify/require"
 )
@@ -352,5 +354,42 @@ func TestInitThriftClientMalformedEndpointDoesNotPanic(t *testing.T) {
 		// missing-authenticator early return.
 		_, err := InitThriftClient(cfg, &http.Client{})
 		require.Error(t, err)
+	})
+}
+
+// TestCheckStatusMarksInvalidSession: after a cluster restart the server answers a request on the
+// lost session with an ERROR status. CheckStatus must mark it as a bad connection, as
+// handleClientMethodError does for a failed request, so database/sql closes the connection instead
+// of handing the dead session to the next caller.
+func TestCheckStatusMarksInvalidSession(t *testing.T) {
+	errorStatus := func(message string) *cli_service.TExecuteStatementResp {
+		return &cli_service.TExecuteStatementResp{Status: &cli_service.TStatus{
+			StatusCode:   cli_service.TStatusCode_ERROR_STATUS,
+			ErrorMessage: &message,
+		}}
+	}
+
+	t.Run("invalid session", func(t *testing.T) {
+		message := "Invalid SessionHandle: SessionHandle [064d3405-7d80-4a16-9032-9f97a26d635c]"
+		err := CheckStatus(errorStatus(message))
+		require.True(t, errors.Is(err, driver.ErrBadConn))
+		require.Equal(t, message, err.Error())
+
+		// The driver wraps it as an execution error, which must keep the mark.
+		execErr := dbsqlerrint.NewExecutionError(context.Background(), dbsqlerr.ErrQueryExecution, err, nil)
+		require.True(t, errors.Is(execErr, driver.ErrBadConn))
+	})
+
+	t.Run("other errors", func(t *testing.T) {
+		err := CheckStatus(errorStatus("[TABLE_OR_VIEW_NOT_FOUND] The table or view `t` cannot be found."))
+		require.Error(t, err)
+		require.False(t, errors.Is(err, driver.ErrBadConn))
+	})
+
+	t.Run("success", func(t *testing.T) {
+		resp := &cli_service.TExecuteStatementResp{Status: &cli_service.TStatus{
+			StatusCode: cli_service.TStatusCode_SUCCESS_STATUS,
+		}}
+		require.NoError(t, CheckStatus(resp))
 	})
 }
