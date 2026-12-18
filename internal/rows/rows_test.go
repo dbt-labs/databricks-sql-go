@@ -1818,3 +1818,27 @@ func TestRows_CloseCallback_NilDoesNotPanic(t *testing.T) {
 		_ = dr.Close()
 	}, "nil closeCallback must not cause a panic on rows.Close()")
 }
+
+func TestRowsAffected(t *testing.T) {
+	var getMetadataCount, fetchResultsCount int
+	client := getRowsTestSimpleClient(&getMetadataCount, &fetchResultsCount)
+	ctx := driverctx.NewContextWithConnId(context.Background(), "connId")
+
+	d, err := NewRows(ctx, nil, client, nil, nil, nil)
+	assert.Nil(t, err)
+	defer d.Close() //nolint:errcheck
+
+	provider, ok := d.(dbsqlrows.RowsAffectedProvider)
+	assert.True(t, ok)
+	assert.Equal(t, int64(-1), provider.RowsAffected(), "no count until one is set")
+
+	SetRowsAffected(d, 0)
+	assert.Equal(t, int64(0), provider.RowsAffected())
+
+	SetRowsAffected(d, 42)
+	assert.Equal(t, int64(42), provider.RowsAffected())
+
+	// Rows not made by NewRows are left alone.
+	SetRowsAffected(nil, 7)
+	SetRowsAffected((*rows)(nil), 7)
+}
