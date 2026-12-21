@@ -85,6 +85,10 @@ type rows struct {
 	chunkCount         int
 	bytesDownloaded    int64
 	iterationErr       error // first error from Next()/fetchResultPage, passed to closeCallback
+
+	// rowsAffected is the modified-row count the server reported for the
+	// statement, or -1 when it reported none. Set through SetRowsAffected.
+	rowsAffected int64
 }
 
 var _ driver.Rows = (*rows)(nil)
@@ -93,6 +97,7 @@ var _ driver.RowsColumnTypeDatabaseTypeName = (*rows)(nil)
 var _ driver.RowsColumnTypeNullable = (*rows)(nil)
 var _ driver.RowsColumnTypeLength = (*rows)(nil)
 var _ dbsqlrows.Rows = (*rows)(nil)
+var _ dbsqlrows.RowsAffectedProvider = (*rows)(nil)
 
 // TelemetryCallbacks bundles the optional telemetry hooks passed into NewRows.
 // Pass nil when telemetry is not active; individual fields may also be nil.
@@ -165,6 +170,7 @@ func NewRows(
 		resultsCancel:   resultsCancel,
 		chunkCount:      0,
 		bytesDownloaded: 0,
+		rowsAffected:    -1,
 	}
 	if callbacks != nil {
 		r.telemetryUpdate = callbacks.OnChunkFetched
@@ -658,6 +664,20 @@ func (r *rows) logger() *dbsqllog.DBSQLLogger {
 		}
 	}
 	return r.logger_
+}
+
+// RowsAffected returns the number of rows the statement modified, or -1 when the
+// server reported no count.
+func (r *rows) RowsAffected() int64 {
+	return r.rowsAffected
+}
+
+// SetRowsAffected records the modified-row count the server reported for the
+// statement on rows made by NewRows. Other driver.Rows are left unchanged.
+func SetRowsAffected(dr driver.Rows, n int64) {
+	if r, ok := dr.(*rows); ok && r != nil {
+		r.rowsAffected = n
+	}
 }
 
 func (r *rows) GetArrowBatches(ctx context.Context) (dbsqlrows.ArrowBatchIterator, error) {

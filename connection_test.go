@@ -22,6 +22,7 @@ import (
 	"github.com/databricks/databricks-sql-go/internal/cli_service"
 	"github.com/databricks/databricks-sql-go/internal/client"
 	"github.com/databricks/databricks-sql-go/internal/config"
+	dbsqlrows "github.com/databricks/databricks-sql-go/rows"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -349,6 +350,55 @@ func TestConn_QueryContext(t *testing.T) {
 		assert.NoError(t, err)
 		assert.NotNil(t, rows)
 		assert.Equal(t, 1, executeStatementCount)
+	})
+
+	t.Run("QueryContext rows report the modified-row count", func(t *testing.T) {
+		for _, tc := range []struct {
+			name            string
+			numModifiedRows *int64
+			want            int64
+		}{
+			{"server reports a count", thrift.Int64Ptr(10), 10},
+			{"server reports zero", thrift.Int64Ptr(0), 0},
+			{"server reports no count", nil, -1},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				executeStatement := func(ctx context.Context, req *cli_service.TExecuteStatementReq) (r *cli_service.TExecuteStatementResp, err error) {
+					return &cli_service.TExecuteStatementResp{
+						Status: &cli_service.TStatus{
+							StatusCode: cli_service.TStatusCode_SUCCESS_STATUS,
+						},
+						OperationHandle: &cli_service.TOperationHandle{
+							OperationId: &cli_service.THandleIdentifier{
+								GUID:   []byte{1, 2, 3, 4, 2, 23, 4, 2, 3, 2, 3, 4, 4, 223, 34, 54},
+								Secret: []byte("b"),
+							},
+						},
+					}, nil
+				}
+				getOperationStatus := func(ctx context.Context, req *cli_service.TGetOperationStatusReq) (r *cli_service.TGetOperationStatusResp, err error) {
+					return &cli_service.TGetOperationStatusResp{
+						OperationState:  cli_service.TOperationStatePtr(cli_service.TOperationState_FINISHED_STATE),
+						NumModifiedRows: tc.numModifiedRows,
+					}, nil
+				}
+				testClient := &client.TestClient{
+					FnExecuteStatement:   executeStatement,
+					FnGetOperationStatus: getOperationStatus,
+				}
+				testConn := &conn{
+					cfg:     config.WithDefaults(),
+					backend: thriftbackend.NewForTest(testClient, getTestSession(), config.WithDefaults()),
+				}
+				rows, err := testConn.QueryContext(context.Background(), "create table t as select 1", []driver.NamedValue{})
+
+				assert.NoError(t, err)
+				provider, ok := rows.(dbsqlrows.RowsAffectedProvider)
+				if assert.True(t, ok, "rows does not implement RowsAffectedProvider") {
+					assert.Equal(t, tc.want, provider.RowsAffected())
+				}
+			})
+		}
 	})
 }
 

@@ -78,7 +78,12 @@ func (o *thriftOperation) Results(ctx context.Context, callbacks *dbsqlrows.Tele
 		directResults = o.exStmtResp.DirectResults
 		opHandle = o.exStmtResp.OperationHandle
 	}
-	return dbsqlrows.NewRows(ctx, opHandle, o.backend.client, o.backend.cfg, directResults, callbacks)
+	rows, err := dbsqlrows.NewRows(ctx, opHandle, o.backend.client, o.backend.cfg, directResults, callbacks)
+	if err != nil {
+		return rows, err
+	}
+	dbsqlrows.SetRowsAffected(rows, o.AffectedRows())
+	return rows, nil
 }
 
 // IsStaging reports whether this operation is a staging operation. It reuses the
